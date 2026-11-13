@@ -75,6 +75,15 @@ const recordedAt = t => String(t.createdAt || t.updatedAt || '');
  * 以前同一天是照 id 排，手機記的 id 是亂數 UUID，等於沒排——
  * 她看到的順序跟記帳順序對不起來（2026-09-27）。
  */
+/** 帳目段頭：「11/13（五）今天」。日期一定給，今天昨天再補一句（App 的 TransactionDays.title） */
+const dayTitle = ymd => {
+    const d = parseYmd(ymd);
+    const rel = relativeDay(ymd);
+    const md = d.getFullYear() === parseYmd(todayStr()).getFullYear()
+        ? `${d.getMonth() + 1}/${d.getDate()}` : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+    return `${md}（${'日一二三四五六'[d.getDay()]}）` + (rel === '今天' || rel === '昨天' ? rel : '');
+};
+
 const newestFirst = (a, b) =>
     String(b.date || '').localeCompare(String(a.date || ''))
     || recordedAt(b).localeCompare(recordedAt(a))
@@ -1734,7 +1743,29 @@ const Money = {
         // 先給 20 筆。這張卡現在排在記帳頁的第三張，一次畫 200 筆的話
         // 底下的圖表要滑一萬多像素才到——等於把問題從上面搬到下面。
         const shown = rows.slice(0, this.txnLimit);
+        // 一天一段（2026-11-13 她說「記帳歷史紀錄按照天下去分」，App 的 TransactionDays 同一套）。
+        // 段頭的加總用整份篩選結果算，不是只算畫出來的那 20 筆——不然被「再看」切到的那天會少算。
+        const dayTotals = {};
+        for (const t of rows) {
+            const d = dayTotals[t.date] || (dayTotals[t.date] = { income: 0, expense: 0 });
+            if (t.kind === 'income') d.income += +t.amount || 0;
+            if (t.kind === 'expense') d.expense += +t.amount || 0;
+        }
+        let lastDay = null;
         for (const t of shown) {
+            if (t.date !== lastDay) {
+                lastDay = t.date;
+                const d = dayTotals[t.date];
+                box.append(el('div', {
+                    class: 'txn-day',
+                    style: 'display:flex;gap:8px;align-items:baseline;padding:14px 0 2px;'
+                        + 'font-size:12px;font-weight:600;color:var(--text-2)',
+                }, [
+                    el('span', { class: 'grow', text: dayTitle(t.date) }),
+                    d.income ? el('span', { class: 'money-num income', text: money(d.income, true) }) : null,
+                    d.expense ? el('span', { class: 'money-num', text: money(-d.expense, true) }) : null,
+                ]));
+            }
             const isIncome = t.kind === 'income';
             const isTransfer = t.kind === 'transfer';
             box.append(el('div', { class: 'txn-row', onclick: () => this.editTxn(t) },
@@ -1742,8 +1773,8 @@ const Money = {
                     el('div', { class: 'grow' }, [
                         el('div', { class: 'ellipsis', text: t.note || t.category || '（沒有備註）' }),
                         el('div', { class: 'sub' },
-                            isTransfer ? `${t.account} → ${t.toAccount}　${relativeDay(t.date)}`
-                                       : `${t.category || '未分類'}　${t.account || ''}　${relativeDay(t.date)}`),
+                            isTransfer ? `${t.account} → ${t.toAccount}`
+                                       : `${t.category || '未分類'}　${t.account || ''}`),
                     ]),
                     el('div', {
                         class: 'money-num ' + (isIncome ? 'income' : ''),
