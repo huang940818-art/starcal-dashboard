@@ -16,9 +16,21 @@
  * 別人拿去放什麼內容我管不到。
  */
 
-/** 行內：`code`、**粗體**、[字](網址)、裸網址 */
+/** 圖片的位址怎麼來。預設只認 http(s)；備忘那邊會換成認得「圖:檔名」的版本
+ *  （照片存在 Mac 上或瀏覽器裡，見 memo.js）。回 null 就當成認不得、照原文印。 */
+let mdImageSrc = (ref) => (/^https?:\/\//.test(ref) ? ref : null);
+
+/** 點圖放大。蓋一層全螢幕，再點一下就收掉。 */
+function mdZoom(src, alt) {
+    const shade = el('div', { class: 'md-zoom', role: 'button', 'aria-label': '關掉大圖' },
+        el('img', { src, alt: alt || '' }));
+    shade.onclick = () => shade.remove();
+    document.body.append(shade);
+}
+
+/** 行內：![](圖)、`code`、**粗體**、[字](網址)、裸網址 */
 function mdInline(text, into) {
-    const re = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<]+)/g;
+    const re = /!\[([^\]]*)\]\(([^)\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<]+)/g;
     let last = 0, m;
     const link = (label, href) => el('a', {
         href, target: '_blank', rel: 'noopener noreferrer', text: label,
@@ -26,10 +38,23 @@ function mdInline(text, into) {
 
     while ((m = re.exec(text))) {
         if (m.index > last) into.append(document.createTextNode(text.slice(last, m.index)));
-        if (m[1] !== undefined) into.append(el('code', { text: m[1] }));
-        else if (m[2] !== undefined) into.append(el('strong', { text: m[2] }));
-        else if (m[3] !== undefined) into.append(link(m[3], m[4]));
-        else into.append(link(m[5], m[5]));
+        if (m[2] !== undefined) {
+            const src = mdImageSrc(m[2]);
+            if (src) {
+                // alt 先存起來：m 是迴圈變數，點下去的時候早就變成 null 了
+                const alt = m[1];
+                const img = el('img', { class: 'md-img', src, alt, loading: 'lazy' });
+                img.onclick = (e) => { e.stopPropagation(); mdZoom(src, alt); };
+                img.onerror = () => img.replaceWith(el('span', { class: 'md-img-missing', text: '［照片讀不到］' }));
+                into.append(img);
+            } else {
+                into.append(document.createTextNode(m[0]));
+            }
+        }
+        else if (m[3] !== undefined) into.append(el('code', { text: m[3] }));
+        else if (m[4] !== undefined) into.append(el('strong', { text: m[4] }));
+        else if (m[5] !== undefined) into.append(link(m[5], m[6]));
+        else into.append(link(m[7], m[7]));
         last = m.index + m[0].length;
     }
     if (last < text.length) into.append(document.createTextNode(text.slice(last)));

@@ -164,7 +164,7 @@ function toastAction(msg, label, fn, ms = 7000) {
     clear(node);
     node.classList.remove('bad');
     node.append(
-        el('span', { text: msg }),
+        el('span', { class: 'toast-msg', text: msg }),
         el('button', {
             type: 'button', class: 'toast-btn', text: label,
             onclick: () => { node.classList.remove('show'); fn(); },
@@ -181,7 +181,8 @@ function toastAction(msg, label, fn, ms = 7000) {
 function toast(msg, bad = false) {
     const node = $('#toast');
     node.style.pointerEvents = '';
-    node.textContent = msg;
+    clear(node);
+    node.append(el('span', { class: 'toast-msg', text: msg }));
     node.classList.toggle('bad', bad);
     node.classList.add('show');
     clearTimeout(toastTimer);

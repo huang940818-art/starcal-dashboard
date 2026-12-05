@@ -11,6 +11,8 @@
  */
 
 const ICONS = {
+    speaker: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+    book: '<path d="M4 5.5A2 2 0 0 1 6 3.5h12.5v14H6a2 2 0 0 0-2 2z"/><path d="M4 19.5a2 2 0 0 0 2 2h12.5v-4"/><path d="M8.5 8h6M8.5 11.5h4"/>',
     star: '<path d="M12 3l2.4 5.4 5.6.6-4.2 3.9 1.2 5.6L12 15.7 6.9 18.5l1.2-5.6L4 9l5.6-.6z"/>',
     money: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 12h.01M18 12h.01"/>',
     todo: '<rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M8 12.5l2.6 2.6L16 9.6"/>',

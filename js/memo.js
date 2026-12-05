@@ -21,6 +21,216 @@ const Memo = {
         this.data = await Store.load('備忘');
         this.data.items ??= [];
         $('#add-memo').onclick = () => this.edit(null);
+
+        const tools = $('#m-tools');
+        // **按下去的時候不要搶走焦點。** 手機上焦點一離開 textarea 鍵盤就收起來，
+        // 選取範圍也跟著不見，等於每按一次都要重新點回去。
+        tools.addEventListener('pointerdown', e => {
+            if (e.target.closest('button')) e.preventDefault();
+        });
+        tools.addEventListener('click', e => {
+            const b = e.target.closest('button[data-md]');
+            if (b) this.applyMd(b.dataset.md);
+            if (e.target.closest('button[data-act="photo"]')) $('#m-photo-input').click();
+        });
+
+        // 照片：選檔案，或在電腦上直接貼上截圖
+        mdImageSrc = ref => this.imageSrc(ref);
+        $('#m-photo-input').addEventListener('change', e => {
+            const files = [...e.target.files];
+            e.target.value = '';           // 同一張再選一次也要觸發
+            this.addPhotos(files);
+        });
+        $('#m-text').addEventListener('paste', e => {
+            const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+            if (!files.length) return;
+            e.preventDefault();
+            this.addPhotos(files);
+        });
+    },
+
+    /* ── 照片 ──────────────────────────────────────────
+     *
+     * 備忘裡寫成一行 ![](圖:檔名)。
+     *
+     * - 連著 Mac：照片傳到 ~/星歷資料/備忘圖/，檔名是內容雜湊（server 算的）。
+     *   不塞進 備忘.json——一張好幾 MB，改一個字就要整包重送。
+     * - 展示模式：沒有 Mac，照片縮小一點存在這份資料的 images 裡（跟著 localStorage）。
+     * - Mac 沒開（離線唯讀）：不給加。
+     *
+     * **上傳前先縮。** 手機原圖 4000 多像素、幾 MB，備忘裡看的是一張卡片寬，
+     * 長邊 1600 放大來看也夠清楚了。順便把 HEIC 轉成哪裡都打得開的 JPEG。
+     */
+    imageSrc(ref) {
+        const m = /^圖:([\w.-]+)$/.exec(ref);
+        if (!m) return /^https?:\/\//.test(ref) ? ref : null;
+        if (Store.mode === 'demo') return this.data.images?.[m[1]] || null;
+        return `api/${encodeURIComponent('備忘圖')}/${m[1]}`;
+    },
+
+    async addPhotos(files) {
+        if (!files.length) return;
+        if (Store.mode === 'offline') return toast('Mac 沒開，現在不能加照片', true);
+
+        const names = [];
+        for (const file of files) {
+            try {
+                const local = Store.mode === 'local';
+                const blob = await this.shrink(file, local ? 1600 : 1000, local ? 0.85 : 0.75);
+                if (local) {
+                    const res = await fetch(`api/${encodeURIComponent('備忘圖')}`, {
+                        method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob,
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.name) throw new Error(data.error || `上傳失敗（${res.status}）`);
+                    names.push(data.name);
+                } else {
+                    const id = uid() + '.jpg';
+                    this.data.images ??= {};
+                    this.data.images[id] = await new Promise((ok, bad) => {
+                        const r = new FileReader();
+                        r.onload = () => ok(r.result);
+                        r.onerror = () => bad(r.error);
+                        r.readAsDataURL(blob);
+                    });
+                    names.push(id);
+                }
+            } catch (err) {
+                toast(`有一張沒加進去：${err.message}`, true);
+            }
+        }
+        if (names.length) this.insertText(names.map(n => `![](圖:${n})`).join('\n'));
+    },
+
+    /** 縮到長邊 max、轉 JPEG。透明的地方墊白，不然 PNG 截圖轉出來是黑底。 */
+    async shrink(file, max, quality) {
+        let src, url;
+        try {
+            src = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        } catch {
+            url = URL.createObjectURL(file);
+            src = await new Promise((ok, bad) => {
+                const img = new Image();
+                img.onload = () => ok(img);
+                img.onerror = () => bad(new Error('這個檔案打不開'));
+                img.src = url;
+            });
+        }
+        const w0 = src.naturalWidth || src.width, h0 = src.naturalHeight || src.height;
+        const k = Math.min(1, max / Math.max(w0, h0));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(w0 * k);
+        canvas.height = Math.round(h0 * k);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+        if (url) URL.revokeObjectURL(url);
+        src.close?.();
+        return new Promise((ok, bad) => canvas.toBlob(
+            b => (b ? ok(b) : bad(new Error('轉檔失敗'))), 'image/jpeg', quality));
+    },
+
+    /** 在游標的位置插一段，自己一行（前後補換行）。 */
+    insertText(text) {
+        const ta = $('#m-text');
+        const v = ta.value;
+        const s = ta.selectionStart ?? v.length, e = ta.selectionEnd ?? v.length;
+        const before = s > 0 && v[s - 1] !== '\n' ? '\n' : '';
+        const after = v[e] !== undefined && v[e] !== '\n' ? '\n' : '';
+        const insert = before + text + after;
+        ta.focus();
+        ta.setSelectionRange(s, e);
+        let ok = false;
+        try { ok = document.execCommand('insertText', false, insert); } catch (err) { /* 舊瀏覽器 */ }
+        if (!ok || ta.value.slice(s, s + insert.length) !== insert) {
+            ta.value = v;
+            ta.setRangeText(insert, s, e, 'end');
+        }
+        const end = s + insert.length;
+        ta.setSelectionRange(end, end);
+        // 停在預覽的話，馬上重畫讓她看到圖
+        if (!$('#m-preview').hidden) this.showPreview(true);
+    },
+
+    /** 工具列：把游標所在（或選起來）的那幾行套上格式；已經有了就拿掉。 */
+    applyMd(kind) {
+        const ta = $('#m-text');
+        const v = ta.value;
+        let s = ta.selectionStart, e = ta.selectionEnd;
+
+        let insert, from, to, selA, selB;
+
+        if (kind === 'bold') {
+            const mid = v.slice(s, e);
+            if (v.slice(s - 2, s) === '**' && v.slice(e, e + 2) === '**') {
+                // 已經是粗體 → 拿掉
+                from = s - 2; to = e + 2; insert = mid;
+                selA = s - 2; selB = e - 2;
+            } else if (/^\*\*[\s\S]*\*\*$/.test(mid) && mid.length >= 4) {
+                from = s; to = e; insert = mid.slice(2, -2);
+                selA = s; selB = s + insert.length;
+            } else {
+                from = s; to = e; insert = `**${mid}**`;
+                // 沒選字的話游標停在兩組星號中間，直接打就是粗體
+                selA = s + 2; selB = s + 2 + mid.length;
+            }
+        } else if (kind === 'hr') {
+            const lineStart = v.lastIndexOf('\n', s - 1) + 1;
+            const atEmptyLine = v.slice(lineStart, s).trim() === '' && (v[e] === undefined || v[e] === '\n');
+            insert = (atEmptyLine ? '' : '\n') + '---\n';
+            from = s; to = e;
+            selA = selB = s + insert.length;
+        } else {
+            // 以行為單位：從第一行行首到最後一行行尾
+            from = v.lastIndexOf('\n', s - 1) + 1;
+            if (e > s && v[e - 1] === '\n') e--;   // 選到下一行行首不算那一行
+            to = v.indexOf('\n', e);
+            if (to === -1) to = v.length;
+            const lines = v.slice(from, to).split('\n');
+
+            const re = {
+                h: /^#{1,6}\s+/,
+                ul: /^\s*[-*+]\s+/,
+                ol: /^\s*\d+[.、)]\s+/,
+                quote: /^>\s?/,
+            }[kind];
+            const strip = l => l.replace(/^#{1,6}\s+|^\s*[-*+]\s+|^\s*\d+[.、)]\s+|^>\s?/, '');
+            // 有內容的每一行都已經是這個格式 → 拿掉；否則全部換成這個格式
+            const filled = lines.filter(l => l.trim());
+            const allHave = filled.length > 0 && filled.every(l => re.test(l));
+
+            let n = 0;
+            const out = lines.map(l => {
+                if (allHave) return l.replace(re, '');
+                if (!l.trim() && lines.length > 1) return l;
+                const body = strip(l);
+                if (kind === 'h') return `## ${body}`;
+                if (kind === 'ul') return `- ${body}`;
+                if (kind === 'ol') return `${++n}. ${body}`;
+                return `> ${body}`;
+            });
+            insert = out.join('\n');
+            if (lines.length === 1) {
+                // 單行：游標維持在原本那個字後面
+                const shift = insert.length - (to - from);
+                selA = selB = Math.max(from, ta.selectionEnd + shift);
+                if (!lines[0].trim()) selA = selB = from + insert.length;
+            } else {
+                selA = from; selB = from + insert.length;
+            }
+        }
+
+        ta.focus();
+        ta.setSelectionRange(from, to);
+        // execCommand 才會進瀏覽器的復原紀錄（按錯可以 ⌘Z）；不支援的再退回 setRangeText
+        let ok = false;
+        try { ok = document.execCommand('insertText', false, insert); } catch (err) { /* 舊瀏覽器 */ }
+        if (!ok || ta.value.slice(from, from + insert.length) !== insert) {
+            ta.value = v;
+            ta.setRangeText(insert, from, to, 'end');
+        }
+        ta.setSelectionRange(selA, selB);
     },
 
     save() { Store.save('備忘'); },
@@ -36,7 +246,7 @@ const Memo = {
         // 第一行當標題，但要去掉 Markdown 的記號——第一行常常寫成
         // 「# 碩士班四校總覽」，標題列上直接印出井字號很醜。
         const first = (text.split('\n')[0] || '').trim();
-        const clean = first
+        const clean = this.photoWord(first)
             .replace(/^#{1,6}\s*/, '')
             .replace(/\*\*(.+?)\*\*/g, '$1')
             .trim();
@@ -48,8 +258,13 @@ const Memo = {
         return text.split('\n').slice(1).join('\n').replace(/^\s+/, '');
     },
 
+    /** 清單上不要印出 ![](圖:a1b2…)，換成看得懂的字 */
+    photoWord(s) {
+        return s.replace(/!\[[^\]]*\]\([^)\s]+\)/g, '［照片］');
+    },
+
     previewOf(text) {
-        const rest = text.split('\n').slice(1).join(' ').trim();
+        const rest = this.photoWord(text.split('\n').slice(1).join(' ')).trim();
         return rest.length > 90 ? rest.slice(0, 90) + '…' : rest;
     },
 
@@ -97,6 +312,14 @@ const Memo = {
                             : null,
                     ]),
                     el('div', { class: 'memo-date', text: relativeDay(ymd(new Date(m.updatedAt || Date.now()))) }),
+                    // 清單上直接一顆刪除。原本要「展開→編輯→刪除」三步，
+                    // 她說要更方便刪。不問確定，給復原（見 util.js 的 toastAction）。
+                    el('button', {
+                        type: 'button', class: 'memo-del', title: '刪除', 'aria-label': '刪除這則備忘',
+                        text: '×',
+                        onclick: e => { e.stopPropagation(); this.remove(m); },
+                        onkeydown: e => e.stopPropagation(),
+                    }),
                 ]),
                 open
                     ? el('div', { class: 'memo-body' }, [
@@ -119,6 +342,10 @@ const Memo = {
                                 },
                             }),
                             el('button', {
+                                type: 'button', class: 'btn small ghost danger', text: '刪除',
+                                onclick: e => { e.stopPropagation(); this.remove(m); },
+                            }),
+                            el('button', {
                                 type: 'button', class: 'btn small ghost', text: '收起來',
                                 onclick: e => { e.stopPropagation(); this.toggle(m.id); },
                             }),
@@ -127,6 +354,24 @@ const Memo = {
                     : null,
             ]));
         }
+    },
+
+    /** 刪掉一則，留一顆復原。放回原本的物件，id、建立時間、釘選都不變。 */
+    remove(m) {
+        const before = this.data.items.length;
+        this.data.items = this.data.items.filter(x => x.id !== m.id);
+        if (this.data.items.length === before) return;
+        this.open.delete(m.id);
+        this.save();
+        this.render();
+        Overview.render();
+        toastAction(`刪掉「${this.titleOf(m.text)}」`, '復原', () => {
+            if (this.data.items.some(x => x.id === m.id)) return;
+            this.data.items.push(m);
+            this.save();
+            this.render();
+            Overview.render();
+        });
     },
 
     toggle(id) {
@@ -205,11 +450,8 @@ const Memo = {
         };
 
         $('#m-delete').onclick = () => {
-            this.data.items = this.data.items.filter(x => x.id !== m.id);
-            this.save();
             dlg.close();
-            this.render();
-            Overview.render();
+            this.remove(m);
         };
     },
 };

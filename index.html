@@ -6,15 +6,16 @@
 <title>星歷儀表板</title>
 <meta name="description" content="個人儀表板：記帳、待辦、備忘錄、想法牆。資料存在自己的電腦上。">
 <!-- 加到主畫面用的圖示。沒有這幾行的話 iOS 會把整頁縮圖當圖示，看起來像壞掉的。 -->
-<link rel="icon" href="icons/icon-32.png?v=2" sizes="32x32">
-<link rel="icon" href="icons/icon-192.png?v=2" sizes="192x192">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
-<link rel="manifest" href="site.webmanifest?v=2">
+<link rel="icon" href="icons/icon-32.png?v=3" sizes="32x32">
+<link rel="icon" href="icons/icon-192.png?v=3" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3">
+<link rel="manifest" href="site.webmanifest?v=3">
 <meta name="theme-color" content="#132019" id="theme-color-meta">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="星歷">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/words.css">
 </head>
 <body>
 
@@ -31,6 +32,7 @@
         <button role="tab" data-panel="agenda" aria-selected="false">接下來</button>
         <button role="tab" data-panel="memo" aria-selected="false">備忘</button>
         <button role="tab" data-panel="wall" aria-selected="false">想法牆</button>
+        <button role="tab" data-panel="words" aria-selected="false">單字</button>
     </nav>
 </header>
 
@@ -220,12 +222,33 @@
             <h2 style="margin:0" data-icon="wall"><span class="label">想法牆</span>
                 <span>
                     <span class="swatches" id="swatches" style="display:inline-flex;vertical-align:middle;margin-right:10px"></span>
+                    <button class="btn small" id="add-photo-sticky">照片</button>
+                    <input type="file" id="wall-photo-input" accept="image/*" multiple hidden>
                     <button class="btn small primary" id="add-sticky">貼一張</button>
                 </span>
             </h2>
         </div>
         <div class="wall" id="wall-board"></div>
         <p class="sub" style="margin-top:10px">拖著移動，點進去打字，右下角換顏色或撕掉。</p>
+    </section>
+
+    <!-- ── 單字（2026-11-13，js/words.js）──────────────── -->
+    <section class="panel" id="panel-words" hidden>
+        <div class="grid">
+            <div class="card wide" data-hue="wall">
+                <h2 data-icon="book"><span class="label">今日單字</span></h2>
+                <div id="word-today"></div>
+            </div>
+            <div class="card wide" data-hue="trend">
+                <h2 data-icon="list"><span class="label">單字本</span>
+                    <button class="btn small primary" id="add-word" type="button">加一個字</button>
+                </h2>
+                <div class="word-cats" id="word-cats"></div>
+                <div class="word-counts" id="word-counts"></div>
+                <button class="btn primary word-start" id="start-study" type="button">開始背誦</button>
+                <div id="word-list"></div>
+            </div>
+        </div>
     </section>
 </main>
 
@@ -544,6 +567,47 @@
     </form>
 </dialog>
 
+<dialog id="dlg-word">
+    <form method="dialog">
+        <h3 id="dlg-word-title">加一個字</h3>
+        <label class="field"><span>英文</span>
+            <input id="w-en" aria-required="true" autocapitalize="off" spellcheck="false"></label>
+        <label class="field"><span>中文</span>
+            <input id="w-zh" aria-required="true"></label>
+        <div class="dialog-actions">
+            <button type="button" class="btn danger spacer" id="w-delete" hidden>刪除</button>
+            <button class="btn" value="cancel" formnovalidate>取消</button>
+            <button type="button" class="btn primary" id="w-save">存</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="dlg-word-study">
+    <form method="dialog">
+        <div class="study-head">
+            <span class="sub" id="study-count"></span>
+            <button class="btn small ghost" value="cancel" formnovalidate>關掉</button>
+        </div>
+        <div id="study-card">
+            <div class="study-en" id="study-en"></div>
+            <div class="study-actions">
+                <button type="button" class="btn small ghost" id="study-speak" title="念出來" aria-label="念出來"></button>
+            </div>
+            <div id="study-back" hidden>
+                <div class="study-zh" id="study-zh"></div>
+            </div>
+        </div>
+        <div class="study-done" id="study-done" hidden></div>
+        <div class="dialog-actions">
+            <button type="button" class="btn primary" id="study-reveal">翻開</button>
+            <div id="study-answers" class="study-answers" hidden>
+                <button type="button" class="btn danger" id="study-no">忘了</button>
+                <button type="button" class="btn primary" id="study-yes">記得</button>
+            </div>
+        </div>
+    </form>
+</dialog>
+
 <dialog id="dlg-countdown">
     <form method="dialog">
         <h3 id="dlg-countdown-title">加一個倒數</h3>
@@ -626,7 +690,16 @@
             <label class="field"><span>內容（第一行會當標題）</span>
                 <textarea id="m-text" aria-required="true"></textarea>
             </label>
-            <p class="md-hint"><code>## 標題</code><code>- 清單</code><code>1. 編號</code><code>&gt; 引言</code><code>**粗體**</code><code>---</code></p>
+            <div class="md-hint" id="m-tools">
+                <button type="button" data-md="h">## 標題</button>
+                <button type="button" data-md="ul">- 清單</button>
+                <button type="button" data-md="ol">1. 編號</button>
+                <button type="button" data-md="quote">&gt; 引言</button>
+                <button type="button" data-md="bold">**粗體**</button>
+                <button type="button" data-md="hr">---</button>
+                <button type="button" data-act="photo">照片</button>
+                <input type="file" id="m-photo-input" accept="image/*" multiple hidden>
+            </div>
         </div>
         <div id="m-preview" class="md-preview" hidden></div>
         <label class="field" style="display:flex;align-items:center;gap:9px">
@@ -789,6 +862,8 @@
 <script src="js/md.js"></script>
 <script src="js/memo.js"></script>
 <script src="js/countdown.js"></script>
+<script src="js/words-data.js"></script>
+<script src="js/words.js"></script>
 <script src="js/holidays.js"></script>
 <script src="js/gcal.js"></script>
 <script src="js/ics.js"></script>

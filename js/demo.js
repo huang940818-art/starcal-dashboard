@@ -225,6 +225,7 @@ const DEMO_LABELS = [
 
 const DEMO = {
     記帳: demoMoney(),
+    單字: { items: [], progress: {} },
 
     行事曆: {
         events: [
@@ -391,6 +392,7 @@ const DEMO = {
 /* 清空之後的起始形狀。跟 server.py 的 EMPTY 是同一套——
  * 少一個欄位，前端就得到處寫 `?? []`，漏一個就整頁爆掉。 */
 const EMPTY_DATA = {
+    單字: { items: [], progress: {} },
     記帳: {
         accounts: [], transactions: [], subscriptions: [], budgets: [], totalBudgets: [],
         dailyBudgets: [], dailyTotal: null,

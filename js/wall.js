@@ -45,6 +45,82 @@ const Wall = {
         this._custom = custom;
 
         $('#add-sticky').onclick = () => this.add();
+
+        // 照片：按鈕選檔、在牆上貼截圖、從桌面拖進來，三條路都走 addPhotos
+        const input = $('#wall-photo-input');
+        $('#add-photo-sticky').onclick = () => input.click();
+        input.onchange = e => {
+            const files = [...e.target.files];
+            e.target.value = '';           // 同一張再選一次也要觸發
+            this.addPhotos(files);
+        };
+        const images = list => [...(list || [])].filter(f => f.type.startsWith('image/'));
+        $('#panel-wall').addEventListener('paste', e => {
+            const files = images(e.clipboardData?.files);
+            if (!files.length) return;     // 貼的是字就照常貼進便利貼
+            e.preventDefault();
+            this.addPhotos(files);
+        });
+        const board = $('#wall-board');
+        board.addEventListener('dragover', e => {
+            if ([...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault();
+        });
+        board.addEventListener('drop', e => {
+            const files = images(e.dataTransfer?.files);
+            if (!files.length) return;
+            e.preventDefault();
+            const r = board.getBoundingClientRect();
+            this.addPhotos(files, { x: e.clientX - r.left - this.W / 2, y: e.clientY - r.top - 40 });
+        });
+    },
+
+    /* ── 照片便利貼 ─────────────────────────────────────
+     *
+     * 跟備忘共用同一條路（見 js/memo.js 的照片那段）：
+     * - 連著 Mac：縮到長邊 1600、POST /api/備忘圖，便利貼只記檔名（note.img）。
+     *   照片不塞進 便利貼.json，不然拖一下位置就要整包重送好幾 MB。
+     * - 展示模式：縮到 1000 存在這份資料的 images 裡。
+     * - 離線唯讀：不給加。
+     */
+    imgSrc(name) {
+        if (Store.mode === 'demo') return this.data.images?.[name] || '';
+        return `api/${encodeURIComponent('備忘圖')}/${name}`;
+    },
+
+    async addPhotos(files, at) {
+        if (!files.length) return;
+        if (Store.mode === 'offline') return toast('Mac 沒開，現在不能加照片', true);
+
+        let added = 0;
+        for (const file of files) {
+            try {
+                const local = Store.mode === 'local';
+                const blob = await Memo.shrink(file, local ? 1600 : 1000, local ? 0.85 : 0.75);
+                let name;
+                if (local) {
+                    const res = await fetch(`api/${encodeURIComponent('備忘圖')}`, {
+                        method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob,
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.name) throw new Error(data.error || `上傳失敗（${res.status}）`);
+                    name = data.name;
+                } else {
+                    name = uid() + '.jpg';
+                    this.data.images ??= {};
+                    this.data.images[name] = await new Promise((ok, bad) => {
+                        const r = new FileReader();
+                        r.onload = () => ok(r.result);
+                        r.onerror = () => bad(r.error);
+                        r.readAsDataURL(blob);
+                    });
+                }
+                const pos = at ? { x: Math.max(0, at.x + added * 24), y: Math.max(0, at.y + added * 24) } : null;
+                this.add({ img: name, ...pos }, false);
+                added++;
+            } catch (err) {
+                toast(`有一張沒加進去：${err.message}`, true);
+            }
+        }
     },
 
     /** 哪一個色票是選中的。自訂色不在名單上時六個都不選。 */
@@ -61,7 +137,7 @@ const Wall = {
         return this.data.notes.reduce((m, n) => Math.max(m, n.z || 0), 0);
     },
 
-    add() {
+    add(extra = {}, focus = true) {
         const wall = $('#wall-board');
         // 新的貼在可視範圍偏左上，但每張錯開一點，不然會疊在同一個位置
         const n = this.data.notes.length;
@@ -73,13 +149,13 @@ const Wall = {
             color: this.color,
             z: this.topZ() + 1,
             tilt: (Math.random() * 4 - 2),
+            ...extra,
         };
         this.data.notes.push(note);
         this.save();
         this.render();
         // 貼完直接進打字狀態，不用再點一次
-        const node = wall.querySelector(`[data-id="${note.id}"] textarea`);
-        node?.focus();
+        if (focus) wall.querySelector(`[data-id="${note.id}"] textarea`)?.focus();
     },
 
     render() {
@@ -139,13 +215,22 @@ const Wall = {
         // 就整張看不見**——字看不見，右下角那兩顆按鈕也一起消失。
         // 她自訂顏色之後第一個踩到的就是這個。
         const ink = inkOn(note.color);
+        // 照片：按住照片一樣可以拖，點兩下放大（跟備忘裡的圖同一個放大層）
+        const photo = note.img ? el('img', {
+            class: 'sticky-photo',
+            src: this.imgSrc(note.img),
+            alt: '',
+            draggable: 'false',
+        }) : null;
+        if (photo) area.placeholder = '';
         const node = el('div', {
-            class: 'sticky',
+            class: note.img ? 'sticky has-photo' : 'sticky',
             'data-id': note.id,
             style: `left:${at.x}px; top:${at.y}px; background:${note.color}; ` +
                    `z-index:${note.z || 1}; --tilt:${(note.tilt ?? 0).toFixed(2)}deg; ` +
                    `--ink:${ink}`,
         }, [
+            photo,
             area,
             el('div', { class: 'tools' }, [
                 el('button', {
@@ -184,6 +269,13 @@ const Wall = {
                 }),
             ]),
         ]);
+
+        // 放大接在外框上：按下去時 makeDraggable 會 setPointerCapture，
+        // 之後的 click／dblclick 都會算在外框，接在 <img> 上永遠收不到
+        if (photo) node.addEventListener('dblclick', e => {
+            if (e.target.closest('textarea, button, label, input')) return;
+            mdZoom(this.imgSrc(note.img), '');
+        });
 
         this.makeDraggable(node, note);
         return node;

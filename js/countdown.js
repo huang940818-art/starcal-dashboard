@@ -257,7 +257,7 @@ const Countdown = {
             this.save();
             this.refresh();
             $('#dlg-countdown').close();
-            toastAction(`${item.title}刪掉了`, '復原', () => {
+            toastAction(`刪掉「${item.title}」`, '復原', () => {
                 this.data.items.push(item);
                 this.save();
                 this.refresh();

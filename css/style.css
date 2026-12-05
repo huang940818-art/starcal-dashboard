@@ -1668,6 +1668,12 @@ dialog h3 { margin: 0 0 16px; font-size: 17px; }
 .memo-title { font-weight: 500; }
 .memo-preview { color: var(--text-3); font-size: 13px; margin-top: 2px; }
 .memo-date { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.memo-del {
+    flex: none; width: 32px; height: 32px; margin: -6px -6px -6px 2px;
+    border: 0; border-radius: 8px; background: none; cursor: pointer;
+    font-size: 20px; line-height: 1; color: var(--text-3);
+}
+.memo-del:hover, .memo-del:focus-visible { color: var(--alert); background: color-mix(in srgb, var(--alert) 10%, transparent); }
 
 /* 分隔線搬到外層那一格上。
  * 留在 .memo-row 的話，展開的內文會跑到線的外面去，看起來像下一則的開頭。 */
@@ -1862,6 +1868,22 @@ h6.md-h, h7.md-h, h8.md-h, h9.md-h { font-size: 13.5px; color: var(--text-2); }
 
 .sticky textarea:focus { outline: none; }
 .sticky textarea::placeholder { color: color-mix(in srgb, var(--ink, #23231C) 45%, transparent); }
+
+/* 照片便利貼：照片在上、底下留一小塊寫字，像拍立得 */
+.sticky.has-photo { padding: 10px 10px 30px; }
+.sticky-photo {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 240px;
+    object-fit: contain;
+    border-radius: 2px;
+    margin-bottom: 6px;
+    background: color-mix(in srgb, var(--ink, #23231C) 8%, transparent);
+    -webkit-user-drag: none;
+    user-select: none;
+}
+.sticky.has-photo textarea { min-height: 28px; }
 
 /* 打字區不跟著鎖手勢，不然長內容捲不動、也選不到字 */
 .sticky textarea { touch-action: auto; }
@@ -2894,20 +2916,36 @@ footer {
     transform: translateX(-50%) translateY(14px);
     background: var(--raised);
     border: 1px solid var(--separator);
-    padding: 10px 18px;
-    border-radius: 999px;
+    padding: 10px 16px;
+    /* 2026-11-13 她說醜：以前是 999px 的膠囊，刪掉一則長備忘時整段內文塞進去，
+     * 膠囊被撐成一顆蛋。改成圓角長條、只排一行，太長就「…」，復原鈕固定在右邊。 */
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: max-content;
+    max-width: min(420px, calc(100vw - 32px));
+    font-size: 14px;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .18);
     opacity: 0;
     pointer-events: none;
     transition: opacity .2s, transform .2s;
     z-index: 200;
-    max-width: calc(100vw - 40px);
+}
+
+.toast-msg {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 /* 「復原」那顆。提示本身不吃點擊，這顆要自己開回來（見 toastAction）。 */
 .toast-btn {
-    margin-left: 12px;
+    flex: none;
     background: none;
     border: 0;
     color: var(--accent);
@@ -3192,8 +3230,24 @@ body::before {
     font-size: 14px;
 }
 
+.update-bar > span { flex: 1 1 auto; min-width: 0; line-height: 1.5; }
+.update-bar > .btn { flex: none; white-space: nowrap; }
+
+/* 手機上字一長，膠囊會被兩顆按鈕擠成一字一行的橢圓。
+ * 改成貼左右邊的圓角方塊：字自己一行，按鈕排在下面靠右。 */
 @media (max-width: 620px) {
-    .update-bar { padding: 8px 10px 8px 15px; gap: 8px; font-size: 13.5px; }
+    .update-bar {
+        left: 14px; right: 14px;
+        transform: none;
+        max-width: none;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 12px 12px 10px 15px;
+        border-radius: 16px;
+        font-size: 13.5px;
+    }
+    .update-bar > span { flex-basis: 100%; }
 }
 
 /* ── 小克的區塊 ───────────────────────────────────────
@@ -3456,14 +3510,21 @@ dialog.editor { width: min(680px, calc(100vw - 24px)); }
     color: var(--text-3);
 }
 
-.md-hint code {
+/* 點了就套格式（js/memo.js 的 applyMd）。手指要按得到，所以比原本的提示字大一點 */
+.md-hint button {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    color: var(--text-2);
     background: var(--bg);
     border: 1px solid var(--separator);
-    border-radius: 5px;
-    padding: 1px 5px;
+    border-radius: 6px;
+    padding: 4px 8px;
     white-space: nowrap;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
 }
+.md-hint button:hover { background: var(--separator); color: var(--text); }
+.md-hint button:active { transform: scale(.96); }
 
 /* 預覽。跟編輯框一樣高，切換的時候對話框不會忽然跳一下。
    內容的排版沿用備忘那邊既有的 .md-* 樣式。 */
@@ -3648,7 +3709,6 @@ dialog.editor { width: min(680px, calc(100vw - 24px)); }
 /* 帳目列表底下的「再看 30 筆」 */
 .txn-more { display: block; width: 100%; margin-top: 10px; }
 
-
 /* ── 手機上「接下來」那張卡不要外框（2026-10-24）──────────────
  *
  * 早上試過手機上所有卡片都拿掉框，她說「沒有格子很不習慣」，
@@ -3758,4 +3818,33 @@ dialog.editor { width: min(680px, calc(100vw - 24px)); }
     vertical-align: 1px;
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+/* 備忘裡的照片：一張一行、寬度跟著卡片，太高的壓住不要佔滿整個螢幕 */
+.md-img {
+    display: block;
+    max-width: 100%;
+    max-height: 60vh;
+    margin: 8px 0;
+    border-radius: 10px;
+    object-fit: contain;
+    cursor: zoom-in;
+}
+.md-img-missing { color: var(--text-3); font-size: 13px; }
+
+.md-zoom {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: rgba(0, 0, 0, .86);
+    cursor: zoom-out;
+}
+.md-zoom img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    border-radius: 8px;
 }

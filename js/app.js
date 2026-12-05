@@ -3,7 +3,7 @@
 /** 改東西的時候順手更新這個。頁尾會顯示，別人看得出這份還活著。 */
 const BUILD = '2026-09-04';
 
-const PANELS = ['overview', 'money', 'agenda', 'memo', 'wall'];
+const PANELS = ['overview', 'money', 'agenda', 'memo', 'wall', 'words'];
 
 /**
  * 想法牆需要的最小寬度。
@@ -54,6 +54,7 @@ function showPanel(name) {
     // 接下來那頁在 hidden 的時候不畫（省掉一次沒人看的月曆和課表），
     // 所以切過去的時候要自己補一次。
     if (name === 'agenda') { Agenda.render(); Countdown.render(); }
+    if (name === 'words') Words.render();
 }
 
 function renderAll() {
@@ -62,6 +63,7 @@ function renderAll() {
     Agenda.render();
     Memo.render();
     Countdown.render();
+    Words.render();
     if (!$('#panel-wall').hidden) Wall.render();
 }
 
@@ -105,7 +107,7 @@ async function main() {
     try {
         await Promise.all([Money.init(), Todo.init(), Cal.init(), Memo.init(),
                            Wall.init(), Timetable.init(), Ke.init(),
-                           Countdown.init()]);
+                           Countdown.init(), Words.init()]);
         // Prefs 要等 Cal 和 Todo 讀完——「完全空的時候才補預設分類」
         // 這個判斷得先看得到有沒有行程和待辦。
         await Prefs.init();

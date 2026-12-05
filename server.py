@@ -63,6 +63,7 @@ FILES = {
     "倒數": "倒數.json",
     "設定": "設定.json",
     "小克": "小克.json",
+    "單字": "單字.json",
 }
 
 # 一份資料還不存在時的起始形狀。
@@ -94,6 +95,8 @@ EMPTY = {
     # 小克的額度。這份**不是使用者寫的**，是本機的背景腳本產的，
     # 前端唯讀。空的形狀要有 limits，不然畫面每個地方都得寫 `?? []`。
     "小克": {"limits": [], "fetchedAt": None, "problem": None},
+    # 背單字（js/words.js）：items 是自己加的，progress 是內建句子的熟練度
+    "單字": {"items": [], "progress": {}},
 }
 
 MAX_BODY = 8 * 1024 * 1024      # 8MB。正常資料離這個很遠，這是防呆不是設計目標
@@ -180,6 +183,39 @@ def save(name: str, payload: dict) -> None:
     os.replace(tmp, path)           # 同一個檔案系統上，這一步是原子的
 
 
+# ── 備忘的照片 ───────────────────────────────────────
+#
+# 照片不塞進 備忘.json：手機一張好幾 MB，塞進去的話每改一個字都要整包送、
+# 每次存檔還要多留一份備份。所以照片各自一個檔，備忘裡只寫 ![](圖:檔名)。
+#
+# **檔名就是內容的雜湊。** 前端送什麼，這裡算 sha1 當檔名——
+# 同一張傳兩次只會有一份，而且檔名不是前端給的，`../` 這種東西進不來。
+# 照片不刪：備忘刪掉了，圖還在資料夾裡。寧可多佔一點空間，
+# 也不要因為「這張好像沒人用了」而刪掉某一則還在用的圖。
+
+IMAGE_DIR = DATA_DIR / "備忘圖"
+IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+IMAGE_NAME = re.compile(r"^[0-9a-f]{16}\.(?:jpg|png|webp)$")
+MAX_IMAGE = 12 * 1024 * 1024
+ICON_NAME = re.compile(r"^[a-z0-9-]+\.png$")
+
+
+def save_image(raw: bytes, ctype: str) -> str:
+    ext = IMAGE_TYPES[ctype]
+    name = hashlib.sha1(raw).hexdigest()[:16] + ext
+    IMAGE_DIR.mkdir(mode=0o700, exist_ok=True)
+    path = IMAGE_DIR / name
+    if not path.exists():
+        tmp = path.with_suffix(ext + ".tmp")
+        with tmp.open("wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    return name
+
+
 def rotate_backups(stem: str) -> None:
     backups = sorted(BACKUP_DIR.glob(f"{stem}-*.json"))
     for old in backups[:-KEEP_BACKUPS]:
@@ -238,6 +274,42 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         parts = urllib.parse.urlsplit(self.path)
         return urllib.parse.parse_qs(parts.query).get(key, [None])[0]
 
+    def send_image(self, name: str):
+        if not IMAGE_NAME.match(name):
+            return self.send_json({"error": "沒有這張圖"}, 404)
+        path = IMAGE_DIR / name
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return self.send_json({"error": "沒有這張圖"}, 404)
+        ctype = {v: k for k, v in IMAGE_TYPES.items()}[path.suffix]
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(raw)))
+        # 檔名是內容雜湊，同一個名字永遠是同一張圖，可以放心快取
+        self._cache_forever = True
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def receive_image(self):
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip()
+        if ctype not in IMAGE_TYPES:
+            return self.send_json({"error": f"不收這種檔案：{ctype or '沒說是什麼'}"}, 415)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self.send_json({"error": "Content-Length 不是數字"}, 400)
+        if length <= 0:
+            return self.send_json({"error": "沒有內容"}, 400)
+        if length > MAX_IMAGE:
+            return self.send_json({"error": "照片太大"}, 413)
+        raw = self.rfile.read(length)
+        try:
+            name = save_image(raw, ctype)
+        except OSError as e:
+            return self.send_json({"error": f"寫不進去：{e}"}, 500)
+        return self.send_json({"ok": True, "name": name})
+
     def end_headers(self):
         # **每一個回應都不給快取。**
         #
@@ -246,8 +318,37 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # 重整就該看到新的。只送 Last-Modified 的話瀏覽器會啟發式快取，
         # 於是「我明明修好了她卻說沒看到」，而且要記得按 Cmd+Shift+R 才行。
         # 本機讀檔的成本可以忽略，不值得為它換來這種誤會。
-        self.send_header("Cache-Control", "no-store")
+        # 同一條連線會被重複用來處理好幾個請求，旗標用完就收回來
+        if getattr(self, "_cache_forever", False):
+            self._cache_forever = False
+            self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+        else:
+            self.send_header("Cache-Control", "no-store")
         super().end_headers()
+
+    def own_icon(self):
+        """自己的主畫面圖示。
+
+        repo 裡的 icons/ 是給大家的原版；~/星歷資料/圖示/ 裡有同名檔的話，
+        這台 server 就改送那張。換圖示只動資料夾，不動程式，也不會被 commit 上去。
+        """
+        path = urllib.parse.urlsplit(self.path).path
+        if not path.startswith("/icons/"):
+            return None
+        fname = path[len("/icons/"):]
+        if not ICON_NAME.match(fname):
+            return None
+        own = DATA_DIR / "圖示" / fname
+        try:
+            raw = own.read_bytes()
+        except OSError:
+            return None
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+        return True
 
     def api_name(self) -> str | None:
         if not self.path.startswith("/api/"):
@@ -262,6 +363,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         name = self.api_name()
         if name is None:
+            own = self.own_icon()
+            if own is not None:
+                return own
             return super().do_GET()
 
         if name == "ping":
@@ -277,6 +381,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # 加到主畫面的全螢幕模式沒有網址列也沒有重整鍵，
             # 所以前端要自己問「程式換了沒」。見 js/update.js。
             return self.send_json({"version": web_version()})
+
+        if name.startswith("備忘圖/"):
+            return self.send_image(name[len("備忘圖/"):])
 
         if name in EXT_GET:
             return EXT_GET[name](self, name)
@@ -343,6 +450,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # 本機擴充（見 load_ext）登記的 POST 先問它們。
     def do_POST(self):
         name = self.api_name()
+        if name == "備忘圖":
+            return self.receive_image()
         if name in EXT_POST:
             return EXT_POST[name](self, name)
         return self.do_PUT()
