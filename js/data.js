@@ -77,6 +77,11 @@ const DataBox = {
         for (const name of NAMES) {
             payload.data[name] = await Store.load(name);
         }
+        // 展示模式的照片在 IndexedDB，不在上面那幾份裡，要另外帶上，不然匯回去只剩「［照片］」
+        if (Store.mode !== 'local' && (await ImgStore.ready())) {
+            const images = ImgStore.all();
+            if (Object.keys(images).length) payload.images = images;
+        }
 
         const blob = new Blob([JSON.stringify(payload, null, 1)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
@@ -99,6 +104,11 @@ const DataBox = {
             return toast('這不是星歷匯出的檔案', true);
         }
 
+        try {
+            await this.applyImages(payload);
+        } catch (e) {
+            return toast(`照片匯不進來：${e.message}`, true);
+        }
         const n = this.apply(payload);
         if (!n) return toast('檔案裡沒有可以匯入的資料', true);
 
@@ -129,8 +139,25 @@ const DataBox = {
         return n;
     },
 
-    clearAll() {
+    /**
+     * 匯入檔裡的照片先放進 IndexedDB，**要在 apply 之前**：
+     * 舊的匯出檔把照片放在 備忘／便利貼 的 images 裡，整包寫進 localStorage 會撐爆，
+     * 所以先拿出來、從 data 裡刪掉，apply 只寫文字。
+     * 本機模式不收：照片在 ~/星歷資料/備忘圖/，跟這裡無關。
+     */
+    async applyImages(payload) {
+        if (Store.mode === 'local') return 0;
+        const images = { ...(payload.images || {}) };
+        for (const name of ['備忘', '便利貼']) {
+            const d = payload.data?.[name];
+            if (d?.images) { Object.assign(images, d.images); delete d.images; }
+        }
+        return ImgStore.putMany(images);
+    },
+
+    async clearAll() {
         this.wipe();
+        try { await ImgStore.clear(); } catch {}
         toast('清空了，重新載入…');
         setTimeout(() => location.reload(), 600);
     },

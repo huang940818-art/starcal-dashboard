@@ -18,6 +18,10 @@ const Wall = {
     async init() {
         this.data = await Store.load('便利貼');
         this.data.notes ??= [];
+        if (Store.mode === 'demo') {
+            await ImgStore.ready();
+            if (await ImgStore.adopt(this.data)) this.save();
+        }
 
         const box = $('#swatches');
         clear(box);
@@ -79,11 +83,11 @@ const Wall = {
      * 跟備忘共用同一條路（見 js/memo.js 的照片那段）：
      * - 連著 Mac：縮到長邊 1600、POST /api/備忘圖，便利貼只記檔名（note.img）。
      *   照片不塞進 便利貼.json，不然拖一下位置就要整包重送好幾 MB。
-     * - 展示模式：縮到 1000 存在這份資料的 images 裡。
+     * - 展示模式：縮到 1000 存在瀏覽器的 IndexedDB（js/imgstore.js，以前在 data.images）。
      * - 離線唯讀：不給加。
      */
     imgSrc(name) {
-        if (Store.mode === 'demo') return this.data.images?.[name] || '';
+        if (Store.mode === 'demo') return ImgStore.get(name) || this.data.images?.[name] || '';
         return `api/${encodeURIComponent('備忘圖')}/${name}`;
     },
 
@@ -106,13 +110,7 @@ const Wall = {
                     name = data.name;
                 } else {
                     name = uid() + '.jpg';
-                    this.data.images ??= {};
-                    this.data.images[name] = await new Promise((ok, bad) => {
-                        const r = new FileReader();
-                        r.onload = () => ok(r.result);
-                        r.onerror = () => bad(r.error);
-                        r.readAsDataURL(blob);
-                    });
+                    await ImgStore.put(name, await ImgStore.blobToDataURL(blob));
                 }
                 const pos = at ? { x: Math.max(0, at.x + added * 24), y: Math.max(0, at.y + added * 24) } : null;
                 this.add({ img: name, ...pos }, false);

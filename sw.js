@@ -16,7 +16,7 @@ self.addEventListener('install', (e) => {
         './', './index.html', './site.webmanifest',
         './css/style.css',
         './js/app.js', './js/store.js', './js/util.js', './js/data.js',
-        './js/money.js', './js/todo.js', './js/memo.js', './js/wall.js',
+        './js/money.js', './js/todo.js', './js/memo.js', './js/wall.js', './js/imgstore.js',
         './js/calendar.js', './js/timetable.js', './js/dayplan.js', './js/overview.js',
         './js/charts.js', './js/agenda.js', './js/countdown.js',
         './js/words-data.js', './js/words.js', './css/words.css',

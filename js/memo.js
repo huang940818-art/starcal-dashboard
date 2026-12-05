@@ -20,6 +20,11 @@ const Memo = {
     async init() {
         this.data = await Store.load('備忘');
         this.data.items ??= [];
+        // 展示模式：照片在 IndexedDB（js/imgstore.js）。以前存在 data.images 的搬過去
+        if (Store.mode === 'demo') {
+            await ImgStore.ready();
+            if (await ImgStore.adopt(this.data)) this.save();
+        }
         $('#add-memo').onclick = () => this.edit(null);
 
         const tools = $('#m-tools');
@@ -55,7 +60,8 @@ const Memo = {
      *
      * - 連著 Mac：照片傳到 ~/星歷資料/備忘圖/，檔名是內容雜湊（server 算的）。
      *   不塞進 備忘.json——一張好幾 MB，改一個字就要整包重送。
-     * - 展示模式：沒有 Mac，照片縮小一點存在這份資料的 images 裡（跟著 localStorage）。
+     * - 展示模式：沒有 Mac，照片縮小一點存在瀏覽器的 IndexedDB（js/imgstore.js）。
+     *   以前塞在這份資料的 images 裡跟著 localStorage，二十張左右就把 5 MB 撐爆。
      * - Mac 沒開（離線唯讀）：不給加。
      *
      * **上傳前先縮。** 手機原圖 4000 多像素、幾 MB，備忘裡看的是一張卡片寬，
@@ -64,7 +70,7 @@ const Memo = {
     imageSrc(ref) {
         const m = /^圖:([\w.-]+)$/.exec(ref);
         if (!m) return /^https?:\/\//.test(ref) ? ref : null;
-        if (Store.mode === 'demo') return this.data.images?.[m[1]] || null;
+        if (Store.mode === 'demo') return ImgStore.get(m[1]) || this.data.images?.[m[1]] || null;
         return `api/${encodeURIComponent('備忘圖')}/${m[1]}`;
     },
 
@@ -86,13 +92,7 @@ const Memo = {
                     names.push(data.name);
                 } else {
                     const id = uid() + '.jpg';
-                    this.data.images ??= {};
-                    this.data.images[id] = await new Promise((ok, bad) => {
-                        const r = new FileReader();
-                        r.onload = () => ok(r.result);
-                        r.onerror = () => bad(r.error);
-                        r.readAsDataURL(blob);
-                    });
+                    await ImgStore.put(id, await ImgStore.blobToDataURL(blob));
                     names.push(id);
                 }
             } catch (err) {
