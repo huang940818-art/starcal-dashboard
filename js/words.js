@@ -22,6 +22,7 @@ const Words = {
     data: null,
     filter: null,        // null＝全部，否則 0–3
     category: null,      // null＝全部分類
+    limit: 200,          // 清單一次畫幾個。內建有三千多字，全畫手機會卡
     revealedToday: false,
     study: null,         // { cards, index, revealed, remembered }
 
@@ -119,18 +120,18 @@ const Words = {
         WORD_STATUS.forEach((name, s) => {
             chips.append(el('button', {
                 type: 'button', class: 'word-chip' + (this.filter === s ? ' on' : ''),
-                onclick: () => { this.filter = this.filter === s ? null : s; this.render(); },
+                onclick: () => { this.filter = this.filter === s ? null : s; this.limit = 200; this.render(); },
             }, [el('b', { text: String(counts[s]) }), el('span', { text: name })]));
         });
 
-        // 分類：全部＋自己加的（有的話）＋內建的十類
+        // 分類：全部＋自己加的（有的話）＋內建的分級（多益、高中 6–3 級）
         const cats = $('#word-cats');
         clear(cats);
         const names = [null, ...(this.data.items.length ? ['自己加的'] : []), ...WORDS_BUILTIN.map(c => c.name)];
         for (const n of names) {
             cats.append(el('button', {
                 type: 'button', class: 'word-cat' + (this.category === n ? ' on' : ''), text: n ?? '全部',
-                onclick: () => { this.category = n; this.render(); },
+                onclick: () => { this.category = n; this.limit = 200; this.render(); },
             }));
         }
 
@@ -144,7 +145,7 @@ const Words = {
             box.append(el('div', { class: 'empty', text: '沒有符合的' }));
             return;
         }
-        for (const c of rows) {
+        for (const c of rows.slice(0, this.limit)) {
             box.append(el('div', {
                 class: 'word-row' + (c.custom ? ' editable' : ''),
                 onclick: c.custom ? () => this.edit(c.custom) : null,
@@ -160,6 +161,12 @@ const Words = {
                 el('span', { class: 'sub', text: WORD_STATUS[c.status] }),
                 this.speakButton(c.english),
             ]));
+        }
+        if (rows.length > this.limit) {
+            box.append(el('button', {
+                type: 'button', class: 'btn ghost word-more',
+                onclick: () => { this.limit += 200; this.render(); },
+            }, [`還有 ${rows.length - this.limit} 個，再顯示 ${Math.min(200, rows.length - this.limit)} 個`]));
         }
     },
 
